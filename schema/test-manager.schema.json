@@ -23,6 +23,13 @@
             "minLength": 1
           }
         },
+        "documentLists": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "sources": {
           "type": "object",
           "propertyNames": {
@@ -61,6 +68,22 @@
                   "minLength": 1
                 }
               },
+              "node-test": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "rule-tester": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
               "storybook": {
                 "minItems": 1,
                 "type": "array",
@@ -85,6 +108,16 @@
               {
                 "required": [
                   "playwright"
+                ]
+              },
+              {
+                "required": [
+                  "node-test"
+                ]
+              },
+              {
+                "required": [
+                  "rule-tester"
                 ]
               },
               {
@@ -136,6 +169,13 @@
                   "targetKinds"
                 ],
                 "additionalProperties": false
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "markdown",
+                  "list"
+                ]
               }
             },
             "required": [
@@ -528,6 +568,14 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "testExports": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
           "required": [
@@ -539,6 +587,39 @@
           "type": "object",
           "properties": {
             "testModules": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "testExports": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "testModules"
+          ],
+          "additionalProperties": false
+        },
+        "node-test": {
+          "type": "object",
+          "properties": {
+            "testModules": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "testExports": {
               "minItems": 1,
               "type": "array",
               "items": {

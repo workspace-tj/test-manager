@@ -9,7 +9,7 @@ type ExtractedCaseId = Readonly<{
   unsupportedShape?: boolean;
 }>;
 
-type RunnerKind = Exclude<SourceKind, 'storybook'>;
+type RunnerKind = Exclude<SourceKind, 'storybook' | 'rule-tester'>;
 type CaseStatus = ManagedCase['status'];
 // An each table that cannot be read as values keeps the position of its source text instead.
 type Declaration = Readonly<{ name?: string; parameters?: ReadonlyArray<unknown>; dynamicEach?: boolean; tableRange?: Readonly<{ start: number; end: number }> }>;
@@ -22,10 +22,10 @@ export type RunnerModuleMatcher = (specifier: string) => boolean;
 
 type RunnerSourceAdapter<Status extends CaseStatus = CaseStatus> = Readonly<{
   defaultModule: string;
-  declaration: (callPath: NodePath<t.CallExpression>, isRunnerModule: RunnerModuleMatcher) => Declaration;
+  declaration: (callPath: NodePath<t.CallExpression>, isRunnerModule: RunnerModuleMatcher, testExports?: ReadonlyArray<string>) => Declaration;
   extractCaseId: (call: t.CallExpression) => ExtractedCaseId;
   idRequirement: string;
-  status: (declaration: string) => Status;
+  status: (declaration: string, call?: t.CallExpression) => Status;
 }>;
 
 const extractVitestCaseId = (call: t.CallExpression): ExtractedCaseId => {
@@ -60,20 +60,51 @@ const extractPlaywrightCaseId = (call: t.CallExpression): ExtractedCaseId => {
   return { ...(id !== undefined ? { id } : {}), invalidMultiplicity: annotationProperties.length > 1 || occurrences > 1, ...(unsupportedShape ? { unsupportedShape: true } : {}) };
 };
 
-const importedFrom = (isRunnerModule: RunnerModuleMatcher) => (callPath: NodePath<t.CallExpression>, declaration: string): boolean => {
+const importedFrom = (isRunnerModule: RunnerModuleMatcher, allowDefault = false, testExports: ReadonlyArray<string> = []) => (callPath: NodePath<t.CallExpression>, declaration: string): boolean => {
   const root = declaration.split('.')[0];
   if (!root) return false;
   const binding = callPath.scope.getBinding(root);
+  if (allowDefault && binding?.path.isImportDefaultSpecifier()) {
+    const parent = binding.path.parentPath;
+    return parent?.isImportDeclaration() === true && isRunnerModule(parent.node.source.value);
+  }
   if (!binding?.path.isImportSpecifier()) return false;
   const imported = binding.path.node.imported;
   const importedName = t.isIdentifier(imported) ? imported.name : imported.value;
   const parent = binding.path.parentPath;
-  return (importedName === 'test' || importedName === 'it') && parent?.isImportDeclaration() === true && isRunnerModule(parent.node.source.value);
+  return (['test', 'it', ...testExports].includes(importedName)) && parent?.isImportDeclaration() === true && isRunnerModule(parent.node.source.value);
+};
+
+// Conditional modifiers call their builder before the final declaration. Keep that chain without
+// evaluating a user expression or turning a runtime condition into an unconditional skip.
+const declarationName = (node: t.Node | null | undefined): string | undefined => {
+  if (!node) return undefined;
+  const direct = memberName(node);
+  if (direct) return direct;
+  if (t.isMemberExpression(node) && !node.computed && t.isIdentifier(node.property)) {
+    const object = declarationName(node.object);
+    return object ? `${object}.${node.property.name}` : undefined;
+  }
+  if (t.isCallExpression(node) && t.isMemberExpression(node.callee) && t.isIdentifier(node.callee.property) && ['skipIf', 'runIf'].includes(node.callee.property.name)) return declarationName(node.callee);
+  return undefined;
+};
+
+const hasFixedSkipCondition = (node: t.Node | null | undefined): boolean => {
+  if (!node) return false;
+  if (t.isCallExpression(node)) {
+    if (t.isMemberExpression(node.callee) && t.isIdentifier(node.callee.property) && t.isBooleanLiteral(node.arguments[0])) {
+      const modifier = node.callee.property.name;
+      const condition = node.arguments[0].value;
+      if ((modifier === 'skipIf' && condition) || (modifier === 'runIf' && !condition)) return true;
+    }
+    return hasFixedSkipCondition(node.callee);
+  }
+  return t.isMemberExpression(node) && hasFixedSkipCondition(node.object);
 };
 
 const isEachTableArgument = (reference: NodePath): boolean => {
   const parent = reference.parentPath;
-  return parent?.isCallExpression() === true && parent.node.arguments[0] === reference.node && t.isMemberExpression(parent.node.callee) && memberName(parent.node.callee)?.endsWith('.each') === true;
+  return parent?.isCallExpression() === true && parent.node.arguments[0] === reference.node && t.isMemberExpression(parent.node.callee) && declarationName(parent.node.callee)?.endsWith('.each') === true;
 };
 
 // The each table written inline, or held by a plain `const` in the same file that is used only as each tables, so no
@@ -88,27 +119,27 @@ const eachTable = (callPath: NodePath<t.CallExpression>, argument: t.Node | unde
   return { table: unwrapTypeAssertions(binding.path.node.init), source: binding.path.node.init };
 };
 
-const declarationFor = (modifiers: ReadonlySet<string>, todoWithoutCallback: boolean) =>
-  (callPath: NodePath<t.CallExpression>, isRunnerModule: RunnerModuleMatcher): Declaration => {
+const declarationFor = (modifiers: ReadonlySet<string>, todoWithoutCallback: boolean, allowDefault = false) =>
+  (callPath: NodePath<t.CallExpression>, isRunnerModule: RunnerModuleMatcher, testExports: ReadonlyArray<string> = []): Declaration => {
     const allowed = (name: string, each: boolean): boolean => {
       const [root, ...parts] = name.split('.');
       const expectedModifiers = each ? parts.slice(0, -1) : parts;
       return Boolean(root) && (!each || parts[parts.length - 1] === 'each') && expectedModifiers.every((modifier) => modifiers.has(modifier));
     };
     const call = callPath.node;
-    const direct = memberName(call.callee);
-    if (direct && !direct.endsWith('.each') && allowed(direct, false) && importedFrom(isRunnerModule)(callPath, direct)) {
+    const direct = declarationName(call.callee);
+    if (direct && !direct.endsWith('.each') && allowed(direct, false) && importedFrom(isRunnerModule, allowDefault, testExports)(callPath, direct)) {
       const hasCallback = call.arguments.some((argument) => t.isArrowFunctionExpression(argument) || t.isFunctionExpression(argument));
       if (!hasCallback && !(todoWithoutCallback && direct.split('.').includes('todo'))) return {};
       return { name: direct };
     }
     if (t.isTaggedTemplateExpression(call.callee)) {
-      const name = memberName(call.callee.tag);
-      return name && allowed(name, true) && importedFrom(isRunnerModule)(callPath, name) ? { name, dynamicEach: true, ...rangeOf(call.callee.quasi) } : {};
+      const name = declarationName(call.callee.tag);
+      return name && allowed(name, true) && importedFrom(isRunnerModule, allowDefault, testExports)(callPath, name) ? { name, dynamicEach: true, ...rangeOf(call.callee.quasi) } : {};
     }
     if (!t.isCallExpression(call.callee)) return {};
-    const name = memberName(call.callee.callee);
-    if (!name || !allowed(name, true) || !importedFrom(isRunnerModule)(callPath, name)) return {};
+    const name = declarationName(call.callee.callee);
+    if (!name || !allowed(name, true) || !importedFrom(isRunnerModule, allowDefault, testExports)(callPath, name)) return {};
     const { table, source } = eachTable(callPath, call.callee.arguments[0]);
     if (!t.isArrayExpression(table)) return { name, dynamicEach: true, ...rangeOf(source) };
     const parameters: unknown[] = [];
@@ -123,13 +154,28 @@ const declarationFor = (modifiers: ReadonlySet<string>, todoWithoutCallback: boo
 const adapters: Readonly<{
   vitest: RunnerSourceAdapter<'active' | 'skip' | 'todo'>;
   playwright: RunnerSourceAdapter<'active' | 'skip'>;
+  'node-test': RunnerSourceAdapter<'active' | 'skip' | 'todo'>;
 }> = {
   vitest: {
     defaultModule: 'vitest',
-    declaration: declarationFor(new Set(['skip', 'todo', 'only', 'concurrent', 'fails']), true),
+    declaration: declarationFor(new Set(['skip', 'todo', 'only', 'concurrent', 'sequential', 'fails', 'skipIf', 'runIf']), true),
     extractCaseId: extractVitestCaseId,
     idRequirement: 'meta.caseId is required in the declaration options',
-    status: (declaration) => declaration.includes('.todo') ? 'todo' : declaration.includes('.skip') ? 'skip' : 'active',
+    status: (declaration, call) => declaration.split('.').includes('todo') ? 'todo' : declaration.split('.').includes('skip') || hasFixedSkipCondition(call) || (t.isObjectExpression(call?.arguments[1]) && t.isBooleanLiteral(objectProperty(call.arguments[1], 'skip')?.value, { value: true })) ? 'skip' : 'active',
+  },
+  'node-test': {
+    defaultModule: 'node:test',
+    declaration: declarationFor(new Set(['skip', 'todo', 'only']), true, true),
+    extractCaseId: extractVitestCaseId,
+    idRequirement: 'meta.caseId is required in the declaration options',
+    status: (declaration, call) => {
+      const options = call?.arguments[1];
+      const flag = (key: string): boolean => {
+        const value = t.isObjectExpression(options) ? objectProperty(options, key)?.value : undefined;
+        return (t.isBooleanLiteral(value) && value.value) || t.isStringLiteral(value);
+      };
+      return declaration.includes('.todo') || flag('todo') ? 'todo' : declaration.includes('.skip') || flag('skip') ? 'skip' : 'active';
+    },
   },
   playwright: {
     defaultModule: '@playwright/test',
@@ -141,6 +187,7 @@ const adapters: Readonly<{
 };
 
 export function runnerSourceAdapter(kind: 'vitest'): RunnerSourceAdapter<'active' | 'skip' | 'todo'>;
+export function runnerSourceAdapter(kind: 'node-test'): RunnerSourceAdapter<'active' | 'skip' | 'todo'>;
 export function runnerSourceAdapter(kind: 'playwright'): RunnerSourceAdapter<'active' | 'skip'>;
 export function runnerSourceAdapter(kind: RunnerKind): RunnerSourceAdapter;
 export function runnerSourceAdapter(kind: RunnerKind): RunnerSourceAdapter {

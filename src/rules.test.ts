@@ -45,7 +45,7 @@ describe('project-defined vocabulary', () => {
         role: { required: true, placement: 'classification', type: 'enum', values: { product: { description: 'product' } } },
         refs: { required: false, placement: 'classification', requiredWhen: { field: 'role', in: ['product'] }, type: 'reference-list', targetKinds: ['area'] },
       },
-      [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', location: { file: 'area.md', line: 1, column: 1 } }],
+      [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', format: 'markdown' as const, location: { file: 'area.md', line: 1, column: 1 } }],
       'case.ts',
     );
     expect(diagnostics.map((item) => item.code)).toEqual(['TM121']);
@@ -57,7 +57,7 @@ describe('project-defined vocabulary', () => {
       belongsTo: { required: true as const, placement: 'classification' as const, type: 'reference' as const, targetKinds: ['area'] },
       device: { required: false as const, placement: 'classification' as const, requiredWhen: { field: 'source', in: ['playwright'] }, type: 'text' as const },
     };
-    const documents = [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', location: { file: 'area.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', format: 'markdown' as const, location: { file: 'area.md', line: 1, column: 1 } }];
     const diagnostics = validateCaseFields({ belongsTo: 'area' }, rules, documents, 'case.ts', { source: 'playwright', layer: 'e2e' });
     expect(diagnostics.map((item) => item.code)).toEqual(['TM121']);
     expect(diagnostics[0]?.reason).toContain('required when source');
@@ -65,7 +65,7 @@ describe('project-defined vocabulary', () => {
   });
 
   it('rejects refs that repeat belongsTo or any of its ancestors', () => {
-    const document = (id: string, kind: string, parent?: string) => ({ id: documentIdSchema(/.*/u).parse(id), kind, title: id, body: '', location: { file: `${id}.md`, line: 1, column: 1 }, ...(parent ? { parent: documentIdSchema(/.*/u).parse(parent) } : {}) });
+    const document = (id: string, kind: string, parent?: string) => ({ id: documentIdSchema(/.*/u).parse(id), kind, title: id, body: '', format: 'markdown' as const, location: { file: `${id}.md`, line: 1, column: 1 }, ...(parent ? { parent: documentIdSchema(/.*/u).parse(parent) } : {}) });
     const documents = [
       document('billing', 'domain'), document('invoice', 'feature', 'billing'), document('invoice-issue', 'feature', 'invoice'),
       document('salary', 'domain'), document('salary-calc', 'feature', 'salary'),
@@ -94,7 +94,7 @@ describe('project-defined vocabulary', () => {
       belongsTo: { required: true as const, placement: 'classification' as const, type: 'reference' as const, targetKinds: ['area'] },
       todo: { required: false as const, placement: 'detail' as const, type: 'keyed-text-list' as const, values: { spec: { label: '仕様の確認', description: '仕様を確かめる' }, split: { description: '分けたい' } } },
     };
-    const documents = [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', location: { file: 'area.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', format: 'markdown' as const, location: { file: 'area.md', line: 1, column: 1 } }];
     const codes = (todo: unknown) => validateCaseFields({ belongsTo: 'area', todo }, rules, documents, 'case.ts', { source: 'vitest', layer: 'unit' }).map((item) => item.code);
     expect(codes([{ spec: '支払日の扱いを確かめる' }, { split: '金額と件数を分ける' }])).toEqual([]);
     expect(codes([{ bug: '固定している' }])).toEqual(['TM123']);
@@ -108,7 +108,7 @@ describe('project-defined vocabulary', () => {
       belongsTo: { required: true as const, placement: 'classification' as const, type: 'reference' as const, targetKinds: ['area'] },
       characteristic: { required: false as const, placement: 'classification' as const, requiredWhen: { field: 'layer', in: ['e2e', 'integration'] }, type: 'text' as const },
     };
-    const documents = [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', location: { file: 'area.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('area'), kind: 'area', title: 'Area', body: '', format: 'markdown' as const, location: { file: 'area.md', line: 1, column: 1 } }];
     const integration = validateCaseFields({ belongsTo: 'area' }, rules, documents, 'case.ts', { source: 'vitest', layer: 'integration' });
     expect(integration.map((item) => item.code)).toEqual(['TM121']);
     expect(integration[0]?.reason).toContain('required when layer is one of "e2e", "integration"');
@@ -151,7 +151,7 @@ describe('project-defined vocabulary', () => {
 
   it('distinguishes missing references from disallowed target kinds', () => {
     const rule = { belongsTo: { required: true, placement: 'classification' as const, type: 'reference' as const, targetKinds: ['area'] } };
-    const documents = [{ id: documentIdSchema(/.*/u).parse('spec'), kind: 'specification', title: 'Spec', body: '', location: { file: 'spec.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('spec'), kind: 'specification', title: 'Spec', body: '', format: 'markdown' as const, location: { file: 'spec.md', line: 1, column: 1 } }];
     expect(validateCaseFields({ belongsTo: 'missing' }, rule, documents, 'case.ts').map((item) => item.code)).toEqual(['TM126']);
     expect(validateCaseFields({ belongsTo: 'spec' }, rule, documents, 'case.ts').map((item) => item.code)).toEqual(['TM127']);
   });

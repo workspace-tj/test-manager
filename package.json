@@ -21,15 +21,15 @@
     "@babel/types": "8.0.5",
     "fast-glob": "3.3.3",
     "yaml": "2.9.0",
-    "zod": "4.6.2"
+    "zod": "4.6.6"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
+    "@playwright/test": "^1.65.2",
     "@types/babel__traverse": "7.28.0",
     "@types/node": "24.10.1",
     "tsx": "4.23.13",
     "typescript": "7.0.2",
-    "vitest": "5.0.0"
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": "^22.18.0 || >=24.11.0"

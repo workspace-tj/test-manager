@@ -22,6 +22,7 @@ import type { CliArguments } from './cli-arguments.js';
 import { readJsonInput } from './cli-input.js';
 import { initProject } from './init.js';
 import { renderPrComment } from './pr-comment.js';
+import { createPrCaseReport } from './pr-case-report.js';
 import { buildRunHistory, defaultHistoryWindow } from './run-history.js';
 import type { RunHistoryView } from './run-history.js';
 import type { TestRun } from './test-run.js';
@@ -107,9 +108,10 @@ export const executeCliCommand = async (parsed: CliArguments, output: CliOutput)
     if (!base.success) throw new Error(`invalid base catalog snapshot: ${base.error.message}`);
     if (!head.success) throw new Error(`invalid head catalog snapshot: ${head.error.message}`);
     if (base.data.commit === head.data.commit) throw new Error(`base and head snapshots use the same commit ${base.data.commit}`);
-    const diff = buildReleaseDiff({ production: base.data, staging: { snapshot: head.data } });
+    const diff = buildReleaseDiff({ production: base.data, staging: { snapshot: head.data }, compareImplementation: true });
     if (!diff.ok) throw new Error(`invalid pull request comparison: ${diff.problems.join('; ')}`);
     const comment = renderPrComment(diff.view);
+    if (parsed.reportData) await writeFile(parsed.reportData, JSON.stringify(createPrCaseReport(diff.view, base.data, head.data)), 'utf8');
     if (parsed.out) await writeFile(parsed.out, comment, 'utf8');
     else output.log(comment.trimEnd());
     return 0;
@@ -142,7 +144,7 @@ export const executeCliCommand = async (parsed: CliArguments, output: CliOutput)
   }
   const config = parsed.config;
   const command = parsed.command;
-  const result = await checkProject(config);
+  const result = await checkProject(config, command === 'snapshot' && parsed.includeImplementation);
   if (!result.ok) {
     for (const item of result.diagnostics) output.error(formatDiagnostic(item));
     output.error(`check failed with ${result.diagnostics.length} diagnostic(s)`);
@@ -153,7 +155,7 @@ export const executeCliCommand = async (parsed: CliArguments, output: CliOutput)
     return 0;
   }
   if (command === 'snapshot') {
-    const snapshot = createReleaseCatalogSnapshot(result.catalog, parsed.commit);
+    const snapshot = createReleaseCatalogSnapshot(result.catalog, parsed.commit, parsed.includeImplementation);
     await writeManagedFiles(new Map([['release-catalog.json', `${JSON.stringify(snapshot, null, 2)}\n`]]), parsed.out, result.catalog.projectRoot, 'release-catalog-v1\n');
     output.log(`snapshot build passed: ${parsed.out}`);
     return 0;

@@ -7,7 +7,7 @@ const rules = {
   belongsTo: { type: 'reference', targetKinds: ['feature'], required: true, placement: 'classification' },
   reason: { type: 'text', required: false, placement: 'detail', requiredWhen: { field: 'source', in: ['vitest'] } },
 } as const satisfies Readonly<Record<string, FieldRule>>;
-const documents: KnowledgeDocument[] = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'feature', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+const documents: KnowledgeDocument[] = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'feature', title: 'Orders', body: '', format: 'markdown', location: { file: 'orders.md', line: 1, column: 1 } }];
 
 describe('case field parser', () => {
   it('reuses project validation while reporting each case input and source location independently', () => {

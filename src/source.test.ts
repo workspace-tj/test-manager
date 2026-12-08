@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -26,7 +26,7 @@ describe('unsupported source syntax', () => {
     const loaded = await loadRules(path.resolve('fixtures/valid/test-manager.yaml'));
     if (!loaded.rules) return;
     const root = await mkdtemp(path.join(tmpdir(), 'test-manager-ts-generics-'));
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const body = `/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest('case', { meta: { caseId: 'CASE-999' } }, () => {});\n`;
     const generic = path.join(root, 'generic.test.ts');
     await writeFile(generic, `import { test } from 'vitest';\nconst identity = <T,>(value: T): T => value;\nconst cast = <T>(value: unknown) => value as T;\n${body}`, 'utf8');
@@ -49,7 +49,7 @@ describe('unsupported source syntax', () => {
     const root = await mkdtemp(path.join(tmpdir(), 'test-manager-comment-placement-'));
     const file = path.join(root, 'placement.test.ts');
     await writeFile(file, `import { test } from 'vitest';\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest('case', { meta: { caseId: 'CASE-999' } }, () => {\n  /*\n  @case-doc\n  belongsTo: orders\n  */\n});\n`, 'utf8');
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const result = await readTestSource(file, root, 'vitest', 'unit', loaded.rules, documents);
     expect(result.cases).toEqual([]);
     expect(result.diagnostics.some((item) => item.code === 'TM208' && item.location.line === 11)).toBe(true);
@@ -71,7 +71,7 @@ describe('unsupported source syntax', () => {
     const root = await mkdtemp(path.join(tmpdir(), 'test-manager-detail-line-'));
     const file = path.join(root, 'detail.test.ts');
     await writeFile(file, `import { test } from 'vitest';\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest('case', { meta: { caseId: 'CASE-999' } }, () => {\n  /*\n  @case-doc\n  conditions: invalid\n  */\n});\n`, 'utf8');
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const result = await readTestSource(file, root, 'vitest', 'unit', loaded.rules, documents);
     expect(result.diagnostics.some((item) => item.code === 'TM122' && item.subject === 'conditions' && item.location.line === 11)).toBe(true);
   });
@@ -83,7 +83,7 @@ describe('unsupported source syntax', () => {
     const root = await mkdtemp(path.join(tmpdir(), 'test-manager-source-'));
     const file = path.join(root, 'dynamic.test.ts');
     await writeFile(file, `import { test } from 'vitest';\nimport { rows } from './rows';\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest.each(rows)('dynamic %i', () => {});\n`, 'utf8');
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const result = await readTestSource(file, root, 'vitest', 'unit', loaded.rules, documents);
     expect(result.cases).toEqual([]);
     expect(result.diagnostics.map((item) => item.code)).toEqual(['TM205']);
@@ -108,7 +108,7 @@ describe('unsupported source syntax', () => {
     expect(await readTestSource(vitestFile, root, 'vitest', 'unit', loaded.rules, [])).toEqual({ cases: [], diagnostics: [] });
     const playwrightFile = path.join(root, 'annotations.spec.ts');
     await writeFile(playwrightFile, `import { test } from '@playwright/test';\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest('managed', { annotation: { type: 'case-id', description: 'CASE-999' } }, () => {\n  test.skip(true, 'runtime annotation');\n  test.fixme(false, 'runtime annotation');\n  test.fail(true, 'runtime annotation');\n});\n`, 'utf8');
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const result = await readTestSource(playwrightFile, root, 'playwright', 'unit', loaded.rules, documents);
     expect(result.diagnostics).toEqual([]);
     expect(result.cases.map((item) => item.id)).toEqual(['CASE-999']);
@@ -148,7 +148,7 @@ describe('unsupported source syntax', () => {
     if (!loaded.rules) return;
     const root = await mkdtemp(path.join(tmpdir(), 'test-manager-each-static-'));
     const marker = '/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/';
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const read = async (name: string, body: string) => {
       const file = path.join(root, `${name}.test.ts`);
       await writeFile(file, `import { test } from 'vitest';\n${body}\n`, 'utf8');
@@ -188,7 +188,7 @@ describe('unsupported source syntax', () => {
     for (const [name, cell] of [['expression', 'external'], ['spread', '...[1]'], ['computed', "{ ['key']: 1 }"]] as const) {
       const file = path.join(root, `${name}.test.ts`);
       await writeFile(file, `import { test } from 'vitest';\nconst external = 1;\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest.each([[${cell}]])('unsupported %s', { meta: { caseId: 'CASE-999' } }, () => {});\n`, 'utf8');
-      const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+      const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
       const result = await readTestSource(file, root, 'vitest', 'unit', loaded.rules, documents);
       expect(result.diagnostics).toEqual([]);
       expect(result.cases.map((item) => item.source === 'vitest' ? [item.parameters, item.parametersSource] : undefined)).toEqual([[undefined, `[[${cell}]]`]]);
@@ -205,7 +205,7 @@ describe('unsupported source syntax', () => {
     if (!loaded.rules) return;
     const file = path.join(root, 'placed.test.ts');
     await writeFile(file, `import { test } from 'vitest';\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest('placed', { meta: { caseId: 'CASE-999' } }, () => {\n  /*\n  @case-doc\n  preconditions: [signed in]\n  */\n});\n`, 'utf8');
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const result = await readTestSource(file, root, 'vitest', 'unit', loaded.rules, documents);
     expect(result.diagnostics).toEqual([]);
     expect(result.cases[0]?.fields).not.toHaveProperty('preconditions');
@@ -221,7 +221,7 @@ describe('unsupported source syntax', () => {
     if (!loaded.rules) return;
     const file = path.join(root, 'commented.test.ts');
     await writeFile(file, `import { test } from 'vitest';\n/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/\ntest('commented', { meta: { caseId: 'CASE-999' } }, () => {\n  /**\n   * @case-doc\n   * preconditions: [signed in]\n   */\n  // why: the reason stays a plain comment\n  // and may span lines\n  const value = 1;\n});\n`, 'utf8');
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const result = await readTestSource(file, root, 'vitest', 'unit', loaded.rules, documents);
     expect(result.diagnostics).toEqual([]);
     expect(result.cases[0]?.details).toEqual({ preconditions: ['signed in'] });
@@ -260,7 +260,7 @@ describe('unsupported source syntax', () => {
     const loaded = await loadRules(path.resolve('fixtures/valid/test-manager.yaml'));
     if (!loaded.rules) return;
     const root = await mkdtemp(path.join(tmpdir(), 'test-manager-modifiers-'));
-    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
     const comment = `/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/`;
     const vitestFile = path.join(root, 'modifiers.test.ts');
     await writeFile(vitestFile, `import { test } from 'vitest';\n${comment}\ntest.skip('skip', { meta: { caseId: 'CASE-901' } }, () => {});\n${comment}\ntest.todo('todo', { meta: { caseId: 'CASE-902' } });\n${comment}\ntest.only('only', { meta: { caseId: 'CASE-903' } }, () => {});\n${comment}\ntest.concurrent('concurrent', { meta: { caseId: 'CASE-904' } }, () => {});\n${comment}\ntest.fails('fails', { meta: { caseId: 'CASE-905' } }, () => {});\n`, 'utf8');
@@ -272,5 +272,90 @@ describe('unsupported source syntax', () => {
     const playwright = await readTestSource(playwrightFile, root, 'playwright', 'unit', loaded.rules, documents);
     expect(playwright.diagnostics).toEqual([]);
     expect(playwright.cases.map((item) => [item.id, item.status])).toEqual([['CASE-911', 'skip'], ['CASE-912', 'skip'], ['CASE-913', 'active'], ['CASE-914', 'active']]);
+  });
+});
+
+describe('ESLintルールのケース', () => {
+  it.each(['@typescript-eslint/rule-tester', 'oxlint/plugins-dev'])('%s の RuleTester で、正常なコードと警告されるコードを、それぞれカタログに登録する', async (importSource) => {
+    const loaded = await loadRules(path.resolve('fixtures/valid/test-manager.yaml'));
+    if (!loaded.rules) throw new Error('fixture rules are unavailable');
+    const root = await mkdtemp(path.join(tmpdir(), 'test-manager-rule-tester-'));
+    const file = path.join(root, 'rule.test.ts');
+    await writeFile(file, `import { RuleTester } from '${importSource}';
+const tester = new RuleTester({});
+tester.run('rule', rule, {
+  valid: [
+    /**
+     * @case
+     * belongsTo: orders
+     * role: product
+     * impact: 1
+     */
+    { name: '[CASE-901] 正しい入力には警告しない', code: 'allowed' },
+  ],
+  invalid: [
+    /**
+     * @case
+     * belongsTo: orders
+     * role: product
+     * impact: 1
+     */
+    { name: '[CASE-902] 禁止した入力には警告する', code: 'forbidden', errors: [{ messageId: 'invalid' }], skip: true },
+  ],
+});`, 'utf8');
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
+    const result = await readTestSource(file, root, 'rule-tester', 'unit', loaded.rules, documents);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.cases.map(({ id, title, source, status }) => ({ id, title, source, status }))).toEqual([
+      { id: 'CASE-901', title: '正しい入力には警告しない', source: 'rule-tester', status: 'active' },
+      { id: 'CASE-902', title: '禁止した入力には警告する', source: 'rule-tester', status: 'skip' },
+    ]);
+  });
+
+  it('名前のないルール検証ケースを、0件の成功として扱わない', async () => {
+    const loaded = await loadRules(path.resolve('fixtures/valid/test-manager.yaml'));
+    if (!loaded.rules) throw new Error('fixture rules are unavailable');
+    const root = await mkdtemp(path.join(tmpdir(), 'test-manager-rule-tester-unmanaged-'));
+    const file = path.join(root, 'rule.test.ts');
+    await writeFile(file, "import { RuleTester } from '@typescript-eslint/rule-tester'; new RuleTester({}).run('rule', rule, { valid: ['allowed'], invalid: [] });", 'utf8');
+    const result = await readTestSource(file, root, 'rule-tester', 'unit', loaded.rules, []);
+    expect(result.cases).toEqual([]);
+    expect(result.diagnostics.map((item) => item.code)).toEqual(['TM230']);
+  });
+});
+
+describe('PR implementation excerpts', () => {
+  it('omits only the parsed detail comment from RuleTester and Storybook objects', async () => {
+    const { rules } = await loadRules(path.resolve('fixtures/valid/test-manager.yaml'));
+    if (!rules) throw new Error('fixture rules are unavailable');
+    const root = await mkdtemp(path.join(tmpdir(), 'test-manager-pr-implementation-'));
+    const caseComment = '/** @case\n * belongsTo: orders\n * role: product\n * impact: 1\n */';
+    const object = `{
+      /** @case-doc
+       * reason: Old reason
+       */
+      name: '[CASE-901] Case', args: { input: 'example' }, code: 'example',
+    }`;
+    const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
+    try {
+      for (const [kind, suffix, source] of [
+        ['rule-tester', 'rule.test.ts', `import { RuleTester } from '@typescript-eslint/rule-tester'; new RuleTester({}).run('rule', rule, { valid: [\n${caseComment}\n${object}], invalid: [] });`],
+        ['storybook', 'Page.stories.tsx', `export default {};\n${caseComment}\nexport const Example = ${object};`],
+      ] as const) {
+        const file = path.join(root, suffix);
+        await writeFile(file, source);
+        const before = await readTestSource(file, root, kind, 'unit', rules, documents, true);
+        await writeFile(file, source.replace('Old reason', 'New reason'));
+        const after = await readTestSource(file, root, kind, 'unit', rules, documents, true);
+        expect(before.diagnostics).toEqual([]);
+        expect(after.diagnostics).toEqual([]);
+        expect(after.cases[0]?.details.reason).toBe('New reason');
+        expect(after.cases[0]?.implementation).toContain('example');
+        expect(after.cases[0]?.implementation).toBe(before.cases[0]?.implementation);
+        expect(after.cases[0]?.implementation).not.toContain('@case-doc');
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

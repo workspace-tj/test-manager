@@ -9,9 +9,13 @@ export type Diagnostic = Readonly<{
   reason: string;
 }>;
 
+export const documentFormats = ['markdown', 'list'] as const;
+export type DocumentFormat = typeof documentFormats[number];
+
 export type KindRule = Readonly<{
   description: string;
   parent: Readonly<{ required: boolean; targetKinds: ReadonlyArray<string> }>;
+  format?: DocumentFormat | undefined;
 }>;
 
 type FieldRequiredness = Readonly<
@@ -53,13 +57,14 @@ export type FieldRule = FieldRequiredness & Readonly<
   }
 > & Readonly<{ label?: string; placement: 'classification' | 'detail' }>;
 
-export const sourceKinds = ['vitest', 'playwright', 'storybook'] as const;
+export const sourceKinds = ['vitest', 'playwright', 'node-test', 'rule-tester', 'storybook'] as const;
 export type SourceKind = typeof sourceKinds[number];
 export type ProjectRules = Readonly<{
   version: 1;
   idPattern: string;
   discovery: Readonly<{
     documents: ReadonlyArray<string>;
+    documentLists: ReadonlyArray<string>;
     layers: ReadonlyArray<Readonly<{ name: string; description?: string }>>;
     sources: ReadonlyArray<Readonly<{ kind: CaseSource; layer: string; paths: ReadonlyArray<string> }>>;
   }>;
@@ -68,7 +73,7 @@ export type ProjectRules = Readonly<{
     displayOrder: Readonly<Record<string, ReadonlyArray<string>>>;
   }>;
   case: Readonly<{ fields: Readonly<Record<string, FieldRule>> }>;
-  runners?: Readonly<{ [Kind in 'vitest' | 'playwright']?: Readonly<{ testModules: ReadonlyArray<string> }> | undefined }> | undefined;
+  runners?: Readonly<{ [Kind in 'vitest' | 'playwright' | 'node-test']?: Readonly<{ testModules: ReadonlyArray<string>; testExports?: ReadonlyArray<string> | undefined }> | undefined }> | undefined;
   reports?: Readonly<{ breakdowns: ReadonlyArray<Readonly<{ rows: string; columns: string }>> }> | undefined;
 }>;
 
@@ -79,6 +84,7 @@ export type KnowledgeDocument = Readonly<{
   parent?: DocumentId;
   refs?: ReadonlyArray<DocumentId>;
   body: string;
+  format: DocumentFormat;
   location: Location;
   fieldLocations?: Readonly<Record<string, Location>>;
 }>;
@@ -94,11 +100,14 @@ type CaseBase = Readonly<{
   details: Readonly<Record<string, unknown>>;
   location: Location;
   snippet: string;
+  implementation?: string;
 }>;
 
 export type ManagedCase = Readonly<
   | (CaseBase & { source: 'manual'; status: 'active'; procedure: ReadonlyArray<Readonly<{ action: string; expected: string }>> })
   | (CaseBase & { source: 'vitest'; status: 'active' | 'skip' | 'todo'; parameters?: ReadonlyArray<unknown>; parametersSource?: string; procedure?: never })
+  | (CaseBase & { source: 'rule-tester'; status: 'active' | 'skip'; procedure?: never })
+  | (CaseBase & { source: 'node-test'; status: 'active' | 'skip' | 'todo'; procedure?: never })
   | (CaseBase & { source: 'playwright'; status: 'active' | 'skip'; procedure?: never })
   | (CaseBase & { source: 'storybook'; status: 'active' | 'skip'; procedure?: never })
 >;
