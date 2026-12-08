@@ -8,7 +8,7 @@ import { readTestSource } from './source.js';
 
 const rankField = "    rank: { required: true, placement: classification, type: enum, playwrightTag: '@rank-{value}', values: { S: { description: s }, A: { description: a } } }\n";
 const suiteField = "    suite: { required: false, placement: classification, type: enum, playwrightTag: '@{value}', values: { smoke: { description: smoke }, regression: { description: regression } } }\n";
-const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', location: { file: 'orders.md', line: 1, column: 1 } }];
+const documents = [{ id: documentIdSchema(/.*/u).parse('orders'), kind: 'domain', title: 'Orders', body: '', format: 'markdown' as const, location: { file: 'orders.md', line: 1, column: 1 } }];
 const marker = '/*\n@case\nbelongsTo: orders\nrole: product\nimpact: 1\n*/';
 
 const setup = async (fields: string) => {

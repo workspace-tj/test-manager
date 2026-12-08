@@ -1,10 +1,10 @@
 export const cliUsage = `Usage:
   test-manager init [--dir <path>] [--force]
   test-manager schema
-  test-manager pr-comment --base-snapshot <path> --head-snapshot <path> [--out <path>]
+  test-manager pr-comment --base-snapshot <path> --head-snapshot <path> [--out <path>] [--report-data <path>]
   test-manager check --config <path>
   test-manager build --config <path> --out <path>
-  test-manager snapshot --config <path> --commit <sha> --out <path>
+  test-manager snapshot --config <path> --commit <sha> --out <path> [--include-implementation]
   test-manager daily --config <path> [--stylesheet <path>] --out <path> --current-run <path> [--previous-run <path>] [--history-dir <path> [--history-window <n>]]
   test-manager daily --config <path> [--stylesheet <path>] --out <path> --manifest <path> --completed-at <timestamp> [--unit-artifact <path> ...] [--previous-run <path>] [--history-dir <path> [--history-window <n>]]
   test-manager release --production-snapshot <path> --staging-snapshot <path> [--stylesheet <path>] --out <path> [--latest-staging-run <path>] [--manual-results <path> ...] [--manual-snapshot <path> ...]
@@ -17,10 +17,10 @@ type ManualEvidenceOptions = Readonly<{ manualResults: ReadonlyArray<string>; ma
 export type CliArguments =
   | Readonly<{ command: 'init'; dir: string; force: boolean }>
   | Readonly<{ command: 'schema' }>
-  | Readonly<{ command: 'pr-comment'; baseSnapshot: string; headSnapshot: string; out?: string }>
+  | Readonly<{ command: 'pr-comment'; baseSnapshot: string; headSnapshot: string; out?: string; reportData?: string }>
   | Readonly<{ command: 'check'; config: string }>
   | Readonly<{ command: 'build'; config: string; out: string }>
-  | Readonly<{ command: 'snapshot'; config: string; commit: string; out: string }>
+  | Readonly<{ command: 'snapshot'; config: string; commit: string; out: string; includeImplementation?: boolean }>
   | (Readonly<{ command: 'daily'; config: string; previousRun?: string; current: Readonly<{ type: 'run'; path: string }> | Readonly<{ type: 'artifacts'; manifest: string; completedAt: string; unitArtifacts: ReadonlyArray<string> }> }> & CommonSiteOptions & HistoryOptions)
   | (Readonly<{ command: 'release'; productionSnapshot: string; stagingSnapshot: string; latestStagingRun?: string }> & CommonSiteOptions & ManualEvidenceOptions)
   | (Readonly<{ command: 'dashboard'; config: string; currentRun: string; previousRun?: string; productionSnapshot: string; stagingSnapshot: string; latestStagingRun?: string }> & CommonSiteOptions & ManualEvidenceOptions & HistoryOptions);
@@ -29,8 +29,8 @@ type Command = Exclude<CliArguments['command'], 'init' | 'schema'>;
 const allowedFlags: Readonly<Record<Command, ReadonlySet<string>>> = {
   check: new Set(['--config']),
   build: new Set(['--config', '--out']),
-  snapshot: new Set(['--config', '--commit', '--out']),
-  'pr-comment': new Set(['--base-snapshot', '--head-snapshot', '--out']),
+  snapshot: new Set(['--config', '--commit', '--out', '--include-implementation']),
+  'pr-comment': new Set(['--base-snapshot', '--head-snapshot', '--out', '--report-data']),
   daily: new Set(['--config', '--out', '--stylesheet', '--current-run', '--previous-run', '--manifest', '--completed-at', '--unit-artifact', '--history-dir', '--history-window']),
   release: new Set(['--production-snapshot', '--staging-snapshot', '--latest-staging-run', '--manual-results', '--manual-snapshot', '--stylesheet', '--out']),
   dashboard: new Set(['--config', '--current-run', '--previous-run', '--history-dir', '--history-window', '--production-snapshot', '--staging-snapshot', '--latest-staging-run', '--manual-results', '--manual-snapshot', '--stylesheet', '--out']),
@@ -42,6 +42,12 @@ const collectFlags = (command: Command, args: ReadonlyArray<string>): ReadonlyMa
   const result = new Map<string, string[]>();
   for (let index = 1; index < args.length; index += 2) {
     const flag = args[index];
+    if (command === 'snapshot' && flag === '--include-implementation') {
+      if (result.has(flag)) return undefined;
+      result.set(flag, ['true']);
+      index -= 1;
+      continue;
+    }
     const value = args[index + 1];
     if (!flag || !value || !flag.startsWith('--') || value.startsWith('--') || !allowedFlags[command].has(flag)) return undefined;
     const previous = result.get(flag) ?? [];
@@ -83,13 +89,14 @@ export const parseCliArguments = (args: ReadonlyArray<string>): CliArguments | u
   if (command === 'pr-comment') {
     const baseSnapshot = value('--base-snapshot');
     const headSnapshot = value('--head-snapshot');
-    return baseSnapshot && headSnapshot ? { command, baseSnapshot, headSnapshot, ...(out ? { out } : {}) } : undefined;
+    const reportData = value('--report-data');
+    return baseSnapshot && headSnapshot ? { command, baseSnapshot, headSnapshot, ...(out ? { out } : {}), ...(reportData ? { reportData } : {}) } : undefined;
   }
   if (command === 'check') return config ? { command, config } : undefined;
   if (command === 'build') return config && out ? { command, config, out } : undefined;
   if (command === 'snapshot') {
     const commit = value('--commit');
-    return config && commit && out ? { command, config, commit, out } : undefined;
+    return config && commit && out ? { command, config, commit, out, ...(flags.has('--include-implementation') ? { includeImplementation: true } : {}) } : undefined;
   }
   if (command === 'release') {
     const productionSnapshot = value('--production-snapshot');

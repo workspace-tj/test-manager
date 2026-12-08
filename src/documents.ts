@@ -6,47 +6,95 @@ import type { Diagnostic, KnowledgeDocument, ProjectRules } from './model.js';
 import { diagnostic, location } from './diagnostics.js';
 import { parseStrictYaml } from './yaml.js';
 
-export const readKnowledgeDocument = async (
-  file: string,
-  projectRoot: string,
-  rules: ProjectRules,
-): Promise<Readonly<{ document?: KnowledgeDocument; diagnostics: ReadonlyArray<Diagnostic> }>> => {
-  const relative = path.relative(projectRoot, file);
-  const source = await readFile(file, 'utf8');
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/u.exec(source);
-  if (!match) return { diagnostics: [diagnostic('TM100', relative, 'frontmatter', 'Markdown must begin with one YAML frontmatter block')] };
-  const parsed = parseStrictYaml(match[1] ?? '', relative);
-  if (parsed.diagnostics.length > 0) return { diagnostics: parsed.diagnostics.map((item) => ({ ...item, location: location(relative, item.location.line + 1, item.location.column) })) };
+type DocumentsResult = Readonly<{ documents: ReadonlyArray<KnowledgeDocument>; diagnostics: ReadonlyArray<Diagnostic> }>;
+
+const documentSchema = (rules: ProjectRules) => {
   const id = documentIdSchema(new RegExp(rules.idPattern));
-  const schema = z.strictObject({
+  return z.strictObject({
     id,
     kind: z.string().refine((kind) => rules.documents.kinds[kind] !== undefined, 'must name a configured document kind'),
     title: z.string().min(1),
     parent: id.optional(),
     refs: z.array(id).refine((items) => new Set(items).size === items.length, 'must contain unique document IDs').optional(),
   });
-  const result = schema.safeParse(parsed.value);
-  if (!result.success) {
-    const codes: Readonly<Record<string, string>> = { id: 'TM103', kind: 'TM104', title: 'TM105', parent: 'TM106', refs: 'TM107' };
-    return { diagnostics: result.error.issues.map((item) => {
-      const subject = item.path.join('.') || 'frontmatter';
-      const code = item.code === 'unrecognized_keys' ? 'TM102' : codes[String(item.path[0])] ?? 'TM101';
-      const unknownKey = item.code === 'unrecognized_keys' ? item.keys[0] : undefined;
-      const diagnosticPath = [...item.path, ...(unknownKey ? [unknownKey] : [])];
-      return diagnostic(code, relative, diagnosticPath.join('.') || subject, item.message, parsed.lineAt(diagnosticPath, 1));
-    }) };
-  }
-  const document: KnowledgeDocument = {
-      id: result.data.id,
-      kind: result.data.kind,
-      title: result.data.title,
-      ...(result.data.parent ? { parent: result.data.parent } : {}),
-      ...(result.data.refs ? { refs: result.data.refs } : {}),
-      body: match[2] ?? '',
-      location: location(relative),
-      fieldLocations: Object.fromEntries(['id', 'kind', 'title', 'parent', 'refs'].map((field) => [field, location(relative, parsed.lineAt([field], 1), 1)])),
-  };
-  return { document, diagnostics: [] };
+};
+
+// Not exported: the schema is private to this module, so its type stays private with it.
+type DocumentFields = z.infer<ReturnType<typeof documentSchema>>;
+
+// `base` is where the validated value sits in the YAML: the root of a frontmatter, or one item of a list.
+const schemaDiagnostics = (
+  error: z.ZodError,
+  file: string,
+  base: ReadonlyArray<PropertyKey>,
+  rootSubject: string,
+  lineAt: (path: ReadonlyArray<PropertyKey>) => number,
+): ReadonlyArray<Diagnostic> => {
+  const codes: Readonly<Record<string, string>> = { id: 'TM103', kind: 'TM104', title: 'TM105', parent: 'TM106', refs: 'TM107' };
+  return error.issues.map((item) => {
+    const code = item.code === 'unrecognized_keys' ? 'TM102' : codes[String(item.path[0])] ?? 'TM101';
+    const unknownKey = item.code === 'unrecognized_keys' ? item.keys[0] : undefined;
+    const diagnosticPath = [...base, ...item.path, ...(unknownKey ? [unknownKey] : [])];
+    return diagnostic(code, file, diagnosticPath.map(String).join('.') || rootSubject, item.message, lineAt(diagnosticPath));
+  });
+};
+
+const knowledgeDocument = (
+  data: DocumentFields,
+  source: Pick<KnowledgeDocument, 'format' | 'body' | 'location'>,
+  fieldLine: (field: string) => number,
+): KnowledgeDocument => ({
+  id: data.id,
+  kind: data.kind,
+  title: data.title,
+  ...(data.parent ? { parent: data.parent } : {}),
+  ...(data.refs ? { refs: data.refs } : {}),
+  ...source,
+  fieldLocations: Object.fromEntries(['id', 'kind', 'title', 'parent', 'refs'].map((field) => [field, location(source.location.file, fieldLine(field), 1)])),
+});
+
+export const readKnowledgeDocument = async (
+  file: string,
+  projectRoot: string,
+  rules: ProjectRules,
+): Promise<DocumentsResult> => {
+  const relative = path.relative(projectRoot, file);
+  const source = await readFile(file, 'utf8');
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/u.exec(source);
+  if (!match) return { documents: [], diagnostics: [diagnostic('TM100', relative, 'frontmatter', 'Markdown must begin with one YAML frontmatter block')] };
+  const parsed = parseStrictYaml(match[1] ?? '', relative);
+  if (parsed.diagnostics.length > 0) return { documents: [], diagnostics: parsed.diagnostics.map((item) => ({ ...item, location: location(relative, item.location.line + 1, item.location.column) })) };
+  const lineAt = (yamlPath: ReadonlyArray<PropertyKey>) => parsed.lineAt(yamlPath, 1);
+  const result = documentSchema(rules).safeParse(parsed.value);
+  if (!result.success) return { documents: [], diagnostics: schemaDiagnostics(result.error, relative, [], 'frontmatter', lineAt) };
+  const document = knowledgeDocument(result.data, { format: 'markdown', body: match[2] ?? '', location: location(relative) }, (field) => lineAt([field]));
+  return { documents: [document], diagnostics: [] };
+};
+
+export const readKnowledgeDocumentList = async (
+  file: string,
+  projectRoot: string,
+  rules: ProjectRules,
+): Promise<DocumentsResult> => {
+  const relative = path.relative(projectRoot, file);
+  const parsed = parseStrictYaml(await readFile(file, 'utf8'), relative);
+  if (parsed.diagnostics.length > 0) return { documents: [], diagnostics: parsed.diagnostics };
+  const lineAt = (yamlPath: ReadonlyArray<PropertyKey>) => parsed.lineAt(yamlPath);
+  const list = z.strictObject({ documents: z.array(z.unknown()) }).safeParse(parsed.value);
+  const diagnostics: Diagnostic[] = list.success ? [] : [...schemaDiagnostics(list.error, relative, [], 'documents', lineAt)];
+  // Items are read even when the file has an unknown key, so that one mistake does not also report every reference to them as missing.
+  const items = z.object({ documents: z.array(z.unknown()) }).safeParse(parsed.value).data?.documents ?? [];
+  const schema = documentSchema(rules);
+  const documents = items.flatMap((item, index) => {
+    const base = ['documents', index];
+    const result = schema.safeParse(item);
+    if (!result.success) {
+      diagnostics.push(...schemaDiagnostics(result.error, relative, base, 'documents', lineAt));
+      return [];
+    }
+    return [knowledgeDocument(result.data, { format: 'list', body: '', location: location(relative, lineAt(base), parsed.columnAt(base)) },(field) => lineAt([...base, field]))];
+  });
+  return { documents, diagnostics };
 };
 
 export const validateDocumentGraph = (
@@ -61,12 +109,13 @@ export const validateDocumentGraph = (
   const byId = new Map<string, KnowledgeDocument>();
   for (const document of documents) {
     const duplicate = byId.get(document.id);
-    if (duplicate) diagnostics.push(at('TM110', document, 'id', `duplicate document ID; first declared in ${duplicate.location.file}`));
+    if (duplicate) diagnostics.push(at('TM110', document, 'id', `duplicate document ID; first declared in ${duplicate.location.file}:${duplicate.fieldLocations?.id?.line ?? duplicate.location.line}`));
     else byId.set(document.id, document);
   }
   for (const document of documents) {
     const rule = rules.documents.kinds[document.kind];
     if (!rule) continue;
+    if (rule.format && rule.format !== document.format) diagnostics.push(at('TM118', document, 'kind', `kind ${document.kind} must be written as ${rule.format}, not ${document.format}`));
     if (rule.parent.required && !document.parent) diagnostics.push(at('TM111', document, 'parent', 'parent is required for this kind'));
     if (!document.parent) continue;
     const parent = byId.get(document.parent);
@@ -124,6 +173,11 @@ export const sortDocumentsForDisplay = (
     const ranks = displayRanks.get(left.kind);
     const rankDifference = (ranks?.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (ranks?.get(right.id) ?? Number.MAX_SAFE_INTEGER);
     if (rankDifference !== 0) return rankDifference;
+    if (left.format !== right.format) return left.format === 'list' ? -1 : 1;
+    if (left.format === 'list') {
+      if (left.location.file !== right.location.file) return left.location.file < right.location.file ? -1 : 1;
+      return left.location.line - right.location.line || left.location.column - right.location.column;
+    }
     return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   });
 };

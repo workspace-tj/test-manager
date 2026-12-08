@@ -11,6 +11,7 @@ import { diagnostic, location } from './diagnostics.js';
 import { ambiguousObject, objectProperty, stringValue } from './source-ast.js';
 import { runnerSourceAdapter, type RunnerModuleMatcher } from './source-runner-adapters.js';
 import { collectPlaywrightTags, fieldsFromTags, tagFieldNames } from './playwright-tags.js';
+import { ruleTesterCases } from './source-rule-tester-adapter.js';
 import { storybookDeclarations } from './source-storybook-adapter.js';
 import { isRecord, parseStrictYaml, unknownKeys } from './yaml.js';
 
@@ -124,6 +125,16 @@ const runnerModuleMatcher = (defaultModule: string, configured: ReadonlyArray<st
 
 const markerFieldLocations = (marker: Readonly<{ fieldLocations?: Readonly<Record<string, Location>> }>): Readonly<Record<string, Location>> => marker.fieldLocations ?? {};
 
+const sourceImplementation = (source: string, node: t.Node | undefined, detailComment: Comment | undefined): { implementation?: string } => {
+  if (node?.start == null || node.end == null) return {};
+  const withoutDetails = detailComment?.start != null && detailComment.end != null &&
+    detailComment.start >= node.start && detailComment.end <= node.end;
+  const implementation = withoutDetails
+    ? source.slice(node.start, detailComment.start).trimEnd() + source.slice(detailComment.end, node.end)
+    : source.slice(node.start, node.end);
+  return { implementation: implementation.replace(/\r\n?/gu, '\n') };
+};
+
 export const readTestSource = async (
   file: string,
   projectRoot: string,
@@ -131,6 +142,7 @@ export const readTestSource = async (
   layer: string,
   rules: ProjectRules,
   documents: ReadonlyArray<KnowledgeDocument>,
+  includeImplementation = false,
 ): Promise<Readonly<{ cases: ReadonlyArray<ManagedCase>; diagnostics: ReadonlyArray<Diagnostic> }>> => {
   const relative = path.relative(projectRoot, file);
   const source = await readFile(file, 'utf8');
@@ -141,7 +153,39 @@ export const readTestSource = async (
   const parseFields = createCaseFieldParser({ source: kind, layer }, rules.case.fields, documents, new RegExp(rules.idPattern));
   const cases: ManagedCase[] = [];
   const diagnostics: Diagnostic[] = [...parsed.diagnostics];
-  if (kind !== 'storybook') {
+  if (kind === 'rule-tester') {
+    const found = ruleTesterCases(parsed.ast, relative);
+    diagnostics.push(...found.diagnostics);
+    const classificationKeys = Object.entries(rules.case.fields).filter(([, rule]) => rule.placement === 'classification').map(([key]) => key);
+    const detailKeys = Object.entries(rules.case.fields).filter(([, rule]) => rule.placement === 'detail').map(([key]) => key);
+    for (const { entry } of found.cases) {
+      const line = entry.loc?.start.line ?? 1;
+      const before = markerYaml(immediateComment(entry), '@case', relative, classificationKeys, 'TM207');
+      diagnostics.push(...before.diagnostics);
+      if (!before.found) diagnostics.push(diagnostic('TM204', relative, 'RuleTester', 'managed RuleTester case requires an immediately preceding @case comment', line));
+      const nameProperty = objectProperty(entry, 'name');
+      const name = stringValue(nameProperty?.value);
+      const match = name ? /^\[([^\]]+)\]\s+(.+)$/u.exec(name) : undefined;
+      if (!match) {
+        diagnostics.push(diagnostic('TM231', relative, 'name', 'RuleTester case name must begin with [CASE-ID] followed by a display name', line));
+        continue;
+      }
+      const id = idSchema.safeParse(match[1]);
+      if (!id.success) {
+        diagnostics.push(diagnostic('TM232', relative, match[1] ?? 'name', 'RuleTester case ID does not match idPattern', line));
+        continue;
+      }
+      const detailComment = nameProperty ? immediateComment(nameProperty) : undefined;
+      const details = markerYaml(detailComment, '@case-doc', relative, detailKeys, 'TM208');
+      diagnostics.push(...details.diagnostics);
+      if (!before.value || (details.found && !details.value)) continue;
+      const fields = parseFields({ ...before.value, ...details.value }, relative, before.location, { ...markerFieldLocations(before), ...markerFieldLocations(details) });
+      if (!fields.ok) { diagnostics.push(...fields.diagnostics); continue; }
+      const separated = partitionCaseFields(fields.fields, rules.case.fields);
+      const skip = objectProperty(entry, 'skip')?.value;
+      cases.push({ id: id.data, title: match[2] ?? '', source: 'rule-tester', status: t.isBooleanLiteral(skip, { value: true }) ? 'skip' : 'active', layer, fields: separated.classification, details: separated.details, location: location(relative, line), snippet: sourceLines.slice(line - 1, entry.loc?.end.line ?? line).join('\n'), ...(includeImplementation ? sourceImplementation(source, entry, details.found ? detailComment : undefined) : {}) });
+    }
+  } else if (kind !== 'storybook') {
     const adapter = runnerSourceAdapter(kind);
     const isRunnerModule = runnerModuleMatcher(adapter.defaultModule, rules.runners?.[kind]?.testModules ?? [], relative);
     const detailKeys = Object.entries(rules.case.fields).filter(([, rule]) => rule.placement === 'detail').map(([key]) => key);
@@ -150,7 +194,7 @@ export const readTestSource = async (
     traverse(parsed.ast, {
       CallExpression(callPath: NodePath<t.CallExpression>) {
         const call = callPath.node;
-        const shape = adapter.declaration(callPath, isRunnerModule);
+        const shape = adapter.declaration(callPath, isRunnerModule, rules.runners?.[kind]?.testExports);
         if (!shape.name) {
           const statement = t.isExpressionStatement(callPath.parent) ? callPath.parent : undefined;
           const unsupported = statement ? markerYaml(immediateComment(statement), '@case', relative, Object.keys(rules.case.fields), 'TM207') : { found: false };
@@ -189,7 +233,8 @@ export const readTestSource = async (
         const before = markerYaml(immediateComment(commentNode), '@case', relative, classificationKeys, 'TM207');
         diagnostics.push(...before.diagnostics);
         if (!before.found) diagnostics.push(diagnostic('TM204', relative, title, 'managed test requires an immediately preceding @case comment', line));
-        const details = markerYaml(firstBodyComment(call), '@case-doc', relative, detailKeys, 'TM208');
+        const detailComment = firstBodyComment(call);
+        const details = markerYaml(detailComment, '@case-doc', relative, detailKeys, 'TM208');
         diagnostics.push(...details.diagnostics);
         const extractedId = adapter.extractCaseId(call);
         const rawId = extractedId.id;
@@ -219,8 +264,10 @@ export const readTestSource = async (
         }
         const endLine = call.loc?.end.line ?? line;
         const separated = partitionCaseFields(fields.fields, rules.case.fields);
-        const base = { id: id.data, title, layer, fields: separated.classification, details: separated.details, location: location(relative, line), snippet: sourceLines.slice(line - 1, endLine).join('\n') };
-        if (kind === 'vitest') cases.push({ ...base, source: 'vitest', status: runnerSourceAdapter('vitest').status(shape.name), ...(shape.parameters ? { parameters: shape.parameters } : {}), ...(parametersSource !== undefined ? { parametersSource } : {}) });
+        const callback = includeImplementation ? call.arguments.find((argument) => t.isArrowFunctionExpression(argument) || t.isFunctionExpression(argument)) : undefined;
+        const base = { id: id.data, title, layer, fields: separated.classification, details: separated.details, location: location(relative, line), snippet: sourceLines.slice(line - 1, endLine).join('\n'), ...sourceImplementation(source, callback, details.found ? detailComment : undefined) };
+        if (kind === 'vitest') cases.push({ ...base, source: 'vitest', status: runnerSourceAdapter('vitest').status(shape.name, call), ...(shape.parameters ? { parameters: shape.parameters } : {}), ...(parametersSource !== undefined ? { parametersSource } : {}) });
+        else if (kind === 'node-test') cases.push({ ...base, source: 'node-test', status: runnerSourceAdapter('node-test').status(shape.name, call) });
         else cases.push({ ...base, source: 'playwright', status: runnerSourceAdapter('playwright').status(shape.name) });
       },
     });
@@ -255,7 +302,8 @@ export const readTestSource = async (
           if (hasLegacyStoryId(variable.init)) diagnostics.push(diagnostic('TM209', relative, variable.id.name, 'Story case ID must appear only in the name prefix', variable.loc?.start.line ?? 1));
           if (!before.found) diagnostics.push(diagnostic('TM204', relative, rawName, 'managed Story requires an immediately preceding @case comment', variable.loc?.start.line ?? 1));
           const firstProperty = variable.init.properties.find((property) => t.isObjectProperty(property));
-          const details = markerYaml(firstProperty ? immediateComment(firstProperty) : undefined, '@case-doc', relative, detailKeys, 'TM208');
+          const detailComment = firstProperty ? immediateComment(firstProperty) : undefined;
+          const details = markerYaml(detailComment, '@case-doc', relative, detailKeys, 'TM208');
           diagnostics.push(...details.diagnostics);
           const rawId = nameMatch[1] ?? '';
           const id = idSchema.safeParse(rawId);
@@ -269,7 +317,7 @@ export const readTestSource = async (
           const tags = objectProperty(variable.init, 'tags')?.value;
           const skipped = t.isArrayExpression(tags) && tags.elements.some((tag) => stringValue(tag) === 'skip-test');
           const separated = partitionCaseFields(fields.fields, rules.case.fields);
-          cases.push({ id: id.data, title: nameMatch[2] ?? rawName, layer, source: 'storybook', status: skipped ? 'skip' : 'active', fields: separated.classification, details: separated.details, location: location(relative, variable.loc?.start.line ?? 1), snippet: sourceLines.slice((variable.loc?.start.line ?? 1) - 1, variable.loc?.end.line ?? variable.loc?.start.line ?? 1).join('\n') });
+          cases.push({ id: id.data, title: nameMatch[2] ?? rawName, layer, source: 'storybook', status: skipped ? 'skip' : 'active', fields: separated.classification, details: separated.details, location: location(relative, variable.loc?.start.line ?? 1), snippet: sourceLines.slice((variable.loc?.start.line ?? 1) - 1, variable.loc?.end.line ?? variable.loc?.start.line ?? 1).join('\n'), ...(includeImplementation ? sourceImplementation(source, variable.init, details.found ? detailComment : undefined) : {}) });
     }
   }
   return { cases, diagnostics };
