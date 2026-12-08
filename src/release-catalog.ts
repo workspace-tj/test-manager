@@ -10,10 +10,13 @@ const caseBase = {
   layer: z.string().min(1),
   fields: fieldsSchema,
   details: z.record(z.string(), z.unknown()),
+  implementation: z.string().optional(),
 };
 const releaseCaseSchema = z.discriminatedUnion('source', [
   z.strictObject({ ...caseBase, source: z.literal('manual'), status: z.literal('active'), procedure: z.array(z.strictObject({ action: z.string(), expected: z.string() })) }),
   z.strictObject({ ...caseBase, source: z.literal('vitest'), status: z.enum(['active', 'skip', 'todo']), parameters: z.array(z.unknown()).optional(), parametersSource: z.string().optional() }),
+  z.strictObject({ ...caseBase, source: z.literal('rule-tester'), status: z.enum(['active', 'skip']) }),
+  z.strictObject({ ...caseBase, source: z.literal('node-test'), status: z.enum(['active', 'skip', 'todo']) }),
   z.strictObject({ ...caseBase, source: z.literal('playwright'), status: z.enum(['active', 'skip']) }),
   z.strictObject({ ...caseBase, source: z.literal('storybook'), status: z.enum(['active', 'skip']) }),
 ]);
@@ -33,6 +36,12 @@ const snapshotShape = z.strictObject({
 export type ReleaseCatalogSnapshot = z.infer<typeof snapshotShape>;
 export type ReleaseCatalogCase = ReleaseCatalogSnapshot['cases'][number];
 
+export const caseDefinition = (item: ReleaseCatalogCase): Omit<ReleaseCatalogCase, 'implementation'> => {
+  if (item.implementation === undefined) return item;
+  const { implementation: _implementation, ...definition } = item;
+  return definition;
+};
+
 const canonicalize = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (typeof value !== 'object' || value === null) return value;
@@ -47,15 +56,15 @@ export const sameReleaseCatalogContent = (
   schemaVersion: left.schemaVersion,
   idPattern: left.idPattern,
   documents: left.documents.toSorted((a, b) => a.id.localeCompare(b.id)),
-  cases: left.cases.toSorted((a, b) => a.id.localeCompare(b.id)),
+  cases: left.cases.map(caseDefinition).toSorted((a, b) => a.id.localeCompare(b.id)),
 })) === JSON.stringify(canonicalize({
   schemaVersion: right.schemaVersion,
   idPattern: right.idPattern,
   documents: right.documents.toSorted((a, b) => a.id.localeCompare(b.id)),
-  cases: right.cases.toSorted((a, b) => a.id.localeCompare(b.id)),
+  cases: right.cases.map(caseDefinition).toSorted((a, b) => a.id.localeCompare(b.id)),
 }));
 
-const semanticCase = (managedCase: ManagedCase): ReleaseCatalogCase => {
+const semanticCase = (managedCase: ManagedCase, includeImplementation: boolean): ReleaseCatalogCase => {
   const { refs, ...fieldsWithoutRefs } = managedCase.fields;
   const base = {
     id: managedCase.id,
@@ -63,23 +72,26 @@ const semanticCase = (managedCase: ManagedCase): ReleaseCatalogCase => {
     layer: managedCase.layer,
     fields: { ...fieldsWithoutRefs, ...(refs === undefined ? {} : { refs: [...refs] }) },
     details: { ...managedCase.details },
+    ...(includeImplementation && managedCase.source !== 'manual' ? { implementation: managedCase.implementation ?? managedCase.snippet } : {}),
   };
   switch (managedCase.source) {
     case 'manual': return { ...base, source: managedCase.source, status: managedCase.status, procedure: managedCase.procedure.map((step) => ({ ...step })) };
     case 'vitest': return { ...base, source: managedCase.source, status: managedCase.status, ...(managedCase.parameters === undefined ? {} : { parameters: [...managedCase.parameters] }), ...(managedCase.parametersSource === undefined ? {} : { parametersSource: managedCase.parametersSource }) };
+    case 'rule-tester': return { ...base, source: managedCase.source, status: managedCase.status };
+    case 'node-test': return { ...base, source: managedCase.source, status: managedCase.status };
     case 'playwright': return { ...base, source: managedCase.source, status: managedCase.status };
     case 'storybook': return { ...base, source: managedCase.source, status: managedCase.status };
   }
 };
 
-export const createReleaseCatalogSnapshot = (catalog: Catalog, commit: string): ReleaseCatalogSnapshot => snapshotShape.parse({
+export const createReleaseCatalogSnapshot = (catalog: Catalog, commit: string, includeImplementation = false): ReleaseCatalogSnapshot => snapshotShape.parse({
   schemaVersion: 2,
   commit,
   idPattern: catalog.rules.idPattern,
   documents: catalog.documents.map((document) => ({
     id: document.id, kind: document.kind, title: document.title, ...(document.parent === undefined ? {} : { parent: document.parent }),
   })),
-  cases: catalog.cases.map(semanticCase),
+  cases: catalog.cases.map((item) => semanticCase(item, includeImplementation)),
   fieldLabels: Object.fromEntries(Object.entries(catalog.rules.case.fields).map(([name, rule]) => [name, {
     ...(rule.label === undefined ? {} : { label: rule.label }),
     kind: rule.type === 'enum' || rule.type === 'integer-enum' ? 'enum' : rule.type === 'keyed-text-list' ? 'keyed' : rule.type === 'reference' || rule.type === 'reference-list' ? 'reference' : 'other',

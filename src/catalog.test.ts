@@ -212,7 +212,7 @@ describe('project catalog', () => {
     const second = grid(tables[1] ?? '');
     expect(second.map((row) => row.label)).toEqual(['gold', '未設定', '合計']);
     expect(second[1]?.counts.at(-1)).toBe(running);
-    expect(tables[1]).toContain('<th scope="col">manual</th><th scope="col">vitest</th><th scope="col">playwright</th><th scope="col">storybook</th>');
+    expect(tables[1]).toContain('<th scope="col">manual</th><th scope="col">vitest</th><th scope="col">playwright</th><th scope="col">node-test</th><th scope="col">rule-tester</th><th scope="col">storybook</th>');
   });
 
   it('rejects breakdown axes that are not built in or classification enum and reference fields', async () => {

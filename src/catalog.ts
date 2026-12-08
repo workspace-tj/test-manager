@@ -3,7 +3,7 @@ import fg from 'fast-glob';
 import type { Catalog, CheckResult, Diagnostic, ManagedCase } from './model.js';
 import { diagnostic } from './diagnostics.js';
 import { loadRules } from './rules.js';
-import { readKnowledgeDocument, validateDocumentDisplayOrder, validateDocumentGraph } from './documents.js';
+import { readKnowledgeDocument, readKnowledgeDocumentList, validateDocumentDisplayOrder, validateDocumentGraph } from './documents.js';
 import { readManualCase } from './manual.js';
 import { readTestSource } from './source.js';
 
@@ -25,7 +25,7 @@ const discoverConfigured = async (patterns: ReadonlyArray<string>, root: string,
   };
 };
 
-export const checkProject = async (configPath: string): Promise<CheckResult> => {
+export const checkProject = async (configPath: string, includeImplementation = false): Promise<CheckResult> => {
   const absoluteConfig = path.resolve(configPath);
   const projectRoot = path.dirname(absoluteConfig);
   const loaded = await loadRules(absoluteConfig);
@@ -35,11 +35,12 @@ export const checkProject = async (configPath: string): Promise<CheckResult> => 
   const configFile = path.relative(projectRoot, absoluteConfig);
   const documentDiscovery = await discoverConfigured(rules.discovery.documents, projectRoot, configFile);
   const documentFiles = documentDiscovery.files;
+  const listDiscovery = await discoverConfigured(rules.discovery.documentLists, projectRoot, configFile);
   const sourceMatches = await Promise.all(rules.discovery.sources.map(async (source) => ({ source, ...(await discoverConfigured(source.paths, projectRoot, configFile)) })));
-  diagnostics.push(...documentDiscovery.diagnostics, ...sourceMatches.flatMap((match) => match.diagnostics));
+  diagnostics.push(...documentDiscovery.diagnostics, ...listDiscovery.diagnostics, ...sourceMatches.flatMap((match) => match.diagnostics));
 
   const ownership = new Map<string, string>();
-  for (const group of [{ name: 'documents', files: documentFiles }, ...sourceMatches.map(({ source, files }) => ({ name: `sources.${source.layer}.${source.kind}`, files }))]) {
+  for (const group of [{ name: 'documents', files: documentFiles }, { name: 'documentLists', files: listDiscovery.files }, ...sourceMatches.map(({ source, files }) => ({ name: `sources.${source.layer}.${source.kind}`, files }))]) {
     for (const file of group.files) {
       const previous = ownership.get(file);
       if (previous) diagnostics.push(diagnostic('TM010', path.relative(projectRoot, file), 'discovery', `file matches both ${previous} and ${group.name}`));
@@ -47,8 +48,11 @@ export const checkProject = async (configPath: string): Promise<CheckResult> => 
     }
   }
 
-  const documentResults = await Promise.all(documentFiles.map((file) => readKnowledgeDocument(file, projectRoot, rules)));
-  const documents = documentResults.flatMap((result) => result.document ? [result.document] : []);
+  const documentResults = await Promise.all([
+    ...documentFiles.map((file) => readKnowledgeDocument(file, projectRoot, rules)),
+    ...listDiscovery.files.map((file) => readKnowledgeDocumentList(file, projectRoot, rules)),
+  ]);
+  const documents = documentResults.flatMap((result) => result.documents);
   diagnostics.push(
     ...documentResults.flatMap((result) => result.diagnostics),
     ...validateDocumentGraph(documents, rules),
@@ -58,7 +62,7 @@ export const checkProject = async (configPath: string): Promise<CheckResult> => 
   const manualResults = await Promise.all(sourceMatches.flatMap(({ source, files }) => source.kind === 'manual' ? files.map((file) => readManualCase(file, projectRoot, source.layer, rules, documents)) : []));
   const sourceResults = await Promise.all(sourceMatches.flatMap(({ source, files }) => {
     const kind = source.kind;
-    return kind === 'manual' ? [] : files.map((file) => readTestSource(file, projectRoot, kind, source.layer, rules, documents));
+    return kind === 'manual' ? [] : files.map((file) => readTestSource(file, projectRoot, kind, source.layer, rules, documents, includeImplementation));
   }));
   const cases: ManagedCase[] = [
     ...manualResults.flatMap((result) => result.managedCase ? [result.managedCase] : []),

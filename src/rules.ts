@@ -2,13 +2,14 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { diagnostic } from './diagnostics.js';
-import { caseSources, type Diagnostic, type FieldRule, type ProjectRules } from './model.js';
+import { caseSources, documentFormats, type Diagnostic, type FieldRule, type ProjectRules } from './model.js';
 import { parseStrictYaml, yamlPathLine } from './yaml.js';
 import { breakdownBuiltInAxes, breakdownFieldAllowed } from './breakdowns.js';
 
 const KindRuleSchema = z.object({
   description: z.string().min(1),
   parent: z.object({ required: z.boolean(), targetKinds: z.array(z.string().min(1)) }).strict(),
+  format: z.enum(documentFormats).optional(),
 }).strict();
 
 // A Playwright tag template such as `@rank-{value}`; the enum value replaces `{value}`.
@@ -79,6 +80,7 @@ const RulesShape = z.object({
   }, 'must be a valid regular expression'),
   discovery: z.object({
     documents: z.array(z.string().min(1)).min(1),
+    documentLists: z.array(z.string().min(1)).optional(),
     sources: z.record(LayerNameSchema, LayerSourcesSchema),
   }).strict(),
   documents: z.object({
@@ -86,9 +88,10 @@ const RulesShape = z.object({
     displayOrder: DisplayOrderSchema.optional().default({}),
   }).strict(),
   case: z.object({ fields: z.record(z.string(), FieldRuleSchema) }).strict(),
-  runners: z.object(Object.fromEntries((['vitest', 'playwright'] as const).map((kind) => [kind, z.object({
+  runners: z.object(Object.fromEntries((['vitest', 'playwright', 'node-test'] as const).map((kind) => [kind, z.object({
     testModules: z.array(z.string().min(1)).min(1),
-  }).strict().optional()])) as Record<'vitest' | 'playwright', z.ZodOptional<z.ZodObject<{ testModules: z.ZodArray<z.ZodString> }, z.core.$strict>>>).strict().optional(),
+    testExports: z.array(z.string().min(1)).min(1).optional(),
+  }).strict().optional()])) as Record<'vitest' | 'playwright' | 'node-test', z.ZodOptional<z.ZodObject<{ testModules: z.ZodArray<z.ZodString>; testExports: z.ZodOptional<z.ZodArray<z.ZodString>> }, z.core.$strict>>>).strict().optional(),
   reports: z.object({
     breakdowns: z.array(z.object({ rows: z.string().min(1), columns: z.string().min(1) }).strict()).min(1),
   }).strict().optional(),
@@ -201,6 +204,7 @@ const normalizeFieldRules = (fields: z.infer<typeof RulesShape>['case']['fields'
 
 const normalizeDiscovery = (discovery: z.infer<typeof RulesShape>['discovery']): ProjectRules['discovery'] => ({
   documents: discovery.documents,
+  documentLists: discovery.documentLists ?? [],
   layers: Object.entries(discovery.sources).map(([name, layer]) => ({ name, ...(layer.description !== undefined ? { description: layer.description } : {}) })),
   sources: Object.entries(discovery.sources).flatMap(([layer, sources]) => caseSources.flatMap((kind) => {
     const paths = sources[kind];

@@ -116,6 +116,8 @@ E2Eの画面操作は `src/quality-site.e2e.pages.ts` の薄いPage Objectへ集
 
 PRごとの差分は `pr-comment --base-snapshot <path> --head-snapshot <path> [--out <path>]` で、追加・変更・削除されたケースをdomain・featureごとに並べたMarkdownとして出力できます。変更したケースには、値が変わった項目を「重要度: S → A」のように、項目と値の表示名で添えます。所属する機能の付け替えや重要度の上げ下げを、レビューで見落とさないためです。長い文は40文字で切ります。投稿はCIなど利用側が行います（[GitHub Actions導入例](examples/github-actions/README.md#prへケースの変更をコメントする)）。
 
+両側の snapshot を `--include-implementation` 付きで作ると、PR 差分はテスト本体の変更も検出します。`pr-comment --report-data <path>` は、同じ差分からケース名一覧と詳細ページの入力を出します。PR 差分の入力にはテストのコード断片が含まれるため、実行成果物の閲覧権限をソースコードの閲覧範囲に合わせてください。
+
 見本のプロジェクトでの出力です。
 
 ```md
@@ -239,6 +241,7 @@ case:
 どのファイルを読み取るかを指定します。
 
 - `documents`: YAML frontmatter を持つ Markdown
+- `documentLists`: 任意。本文を持たない文書をまとめて書く[一覧ファイル](#文書の一覧ファイル)の glob。拡張子では判定せず、`documents` と同じファイルに一致すると診断します
 - `sources`: ケースを読み取るファイル。テスト層（layer）ごとに、記述方式をキーにして glob を並べます
   - layer の名前: そのファイル群が確かめるテスト層。`unit`、`integration`、`e2e` などプロジェクトで自由に名付けます。書いた順に画面へ並べます。`1` のような整数だけの名前は、順序が保てないため使えません
   - 記述方式: `manual`（1 ファイルに 1 ケースを記述した YAML）、`vitest`、`playwright`、`storybook`。1つの layer に1つ以上書きます
@@ -249,9 +252,9 @@ case:
 
 ### documents.kinds
 
-仕様・判断文書の種類と、許可する親子関係を定義します。`parent.required` で親の必須性を、`targetKinds` で親として許可する種類を指定します。
+仕様・判断文書の種類と、許可する親子関係を定義します。`parent.required` で親の必須性を、`targetKinds` で親として許可する種類を指定します。任意の `format`（`markdown` か `list`）で、その種類を書ける形を限定できます。省略するとどちらでも書けます。違う形で書いた文書は TM118 で診断します。
 
-`documents.displayOrder` には、kindごとの安定した表示順を指定できます。実行結果によって順序は変わらず、一覧上の位置を保ちます。列挙していない文書は、指定済み文書の後ろへID順で表示します。存在しないID、kindが異なるID、重複したIDは設定エラーです。
+`documents.displayOrder` には、kindごとの安定した表示順を指定できます。実行結果によって順序は変わらず、一覧上の位置を保ちます。列挙していない文書は、指定済み文書の後ろへ、一覧ファイルの文書を書いた順（ファイルが複数ならパス順）に表示し、続けて Markdown の文書をID順で表示します。存在しないID、kindが異なるID、重複したIDは設定エラーです。
 
 ### case.fields
 
@@ -329,6 +332,16 @@ parent: orders
 ```
 
 文書 ID の重複、存在しない親・関連文書、許可されていない親 kind、親関係の循環を検出します。
+
+#### 文書の一覧ファイル
+
+本文のない文書は、`discovery.documentLists` に指定した YAML にまとめて書けます。各要素の項目は frontmatter と同じです。
+
+```yaml
+documents:
+  - { id: order-cancellation, kind: feature, title: 注文キャンセル, parent: orders }
+  - { id: checkout, kind: feature, title: 注文の確定, parent: orders, refs: [order-cancellation] }
+```
 
 ### Vitest
 

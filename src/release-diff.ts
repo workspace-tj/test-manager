@@ -1,6 +1,6 @@
 import { observedCaseStatus } from './case-result.js';
 import type { ObservedCaseStatus } from './case-result.js';
-import { sameReleaseCatalogContent } from './release-catalog.js';
+import { caseDefinition, sameReleaseCatalogContent } from './release-catalog.js';
 import type { ReleaseCatalogCase, ReleaseCatalogSnapshot } from './release-catalog.js';
 import type { ManualOutcome, ManualResultSet } from './manual-result.js';
 import type { TestRun } from './test-run.js';
@@ -51,6 +51,7 @@ export type ReleaseDiffView = Readonly<{
 
 type ReleaseDiffInput = Readonly<{
   production: ReleaseCatalogSnapshot;
+  compareImplementation?: boolean;
   staging: Readonly<{ snapshot: ReleaseCatalogSnapshot; latestRun?: TestRun }>;
   manual?: Readonly<{ resultSets: ReadonlyArray<ManualResultSet>; snapshots: ReadonlyArray<ReleaseCatalogSnapshot> }>;
 }>;
@@ -67,7 +68,11 @@ const canonicalize = (value: unknown): unknown => {
 };
 
 const sameCase = (left: ReleaseCatalogCase, right: ReleaseCatalogCase): boolean =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
+  JSON.stringify(canonicalize(caseDefinition(left))) === JSON.stringify(canonicalize(caseDefinition(right)));
+
+export const hasImplementationChange = (before: ReleaseCatalogCase, after: ReleaseCatalogCase): boolean =>
+  before.implementation !== undefined && after.implementation !== undefined && before.implementation !== after.implementation;
+
 
 type ReleaseDocument = ReleaseCatalogSnapshot['documents'][number];
 const rootDocument = (document: ReleaseDocument, documents: ReadonlyMap<string, ReleaseDocument>): ReleaseDocument => {
@@ -152,6 +157,28 @@ const collectManualRecords = (input: ReleaseDiffInput, problems: string[]): Read
   return records;
 };
 
+// Each side's value is named with that side's own labels and document titles, so renamed values stay visible.
+export const sideNamer = (snapshot: ReleaseCatalogSnapshot, other: ReleaseCatalogSnapshot) => {
+  const titles = new Map(snapshot.documents.map((document) => [document.id, document.title]));
+  const otherTitles = new Map(other.documents.map((document) => [document.id, document.title]));
+  return (field: string, value: unknown): string => {
+    if (value === undefined) return 'なし';
+    const rule = snapshot.fieldLabels?.[field] ?? other.fieldLabels?.[field];
+    const one = (item: unknown): string => {
+      // Keyed notes read as "<kind label>: <text>", the way the case page shows them.
+      if (rule?.kind === 'keyed' && item !== null && typeof item === 'object' && !Array.isArray(item)) {
+        const [key, text] = Object.entries(item)[0] ?? ['', ''];
+        return `${snapshot.fieldLabels?.[field]?.values?.[key] ?? other.fieldLabels?.[field]?.values?.[key] ?? key}: ${String(text)}`;
+      }
+      if (typeof item !== 'string' && typeof item !== 'number') return JSON.stringify(item);
+      if (rule?.kind === 'enum') return snapshot.fieldLabels?.[field]?.values?.[String(item)] ?? other.fieldLabels?.[field]?.values?.[String(item)] ?? String(item);
+      if (rule?.kind === 'reference') return titles.get(String(item)) ?? otherTitles.get(String(item)) ?? String(item);
+      return String(item);
+    };
+    return Array.isArray(value) ? value.map(one).join('、') || 'なし' : one(value);
+  };
+};
+
 export const buildReleaseDiff = (input: ReleaseDiffInput): ReleaseDiffResult => {
   const problems: string[] = [];
   if (input.production.commit === input.staging.snapshot.commit) problems.push('production and staging commits must differ');
@@ -170,7 +197,7 @@ export const buildReleaseDiff = (input: ReleaseDiffInput): ReleaseDiffResult => 
   for (const managedCase of input.staging.snapshot.cases) {
     const previous = previousById.get(managedCase.id);
     if (!previous) changes.push({ kind: 'added', managedCase, snapshot: input.staging.snapshot });
-    else if (!sameCase(previous, managedCase)) changes.push({ kind: 'changed', managedCase, snapshot: input.staging.snapshot });
+    else if (!sameCase(previous, managedCase) || (input.compareImplementation && hasImplementationChange(previous, managedCase))) changes.push({ kind: 'changed', managedCase, snapshot: input.staging.snapshot });
   }
   for (const managedCase of input.production.cases) {
     if (!currentById.has(managedCase.id)) changes.push({ kind: 'removed', managedCase, snapshot: input.production });
@@ -179,27 +206,6 @@ export const buildReleaseDiff = (input: ReleaseDiffInput): ReleaseDiffResult => 
   const layerMove = (managedCase: ReleaseCatalogCase): Readonly<{ previousLayer?: string }> => {
     const previousLayer = previousById.get(managedCase.id)?.layer;
     return previousLayer !== undefined && previousLayer !== managedCase.layer ? { previousLayer } : {};
-  };
-  // Each side's value is named with that side's own labels and document titles, so renamed values stay visible.
-  const sideNamer = (snapshot: ReleaseCatalogSnapshot, other: ReleaseCatalogSnapshot) => {
-    const titles = new Map(snapshot.documents.map((document) => [document.id, document.title]));
-    const otherTitles = new Map(other.documents.map((document) => [document.id, document.title]));
-    return (field: string, value: unknown): string => {
-      if (value === undefined) return 'なし';
-      const rule = snapshot.fieldLabels?.[field] ?? other.fieldLabels?.[field];
-      const one = (item: unknown): string => {
-        // Keyed notes read as "<kind label>: <text>", the way the case page shows them.
-        if (rule?.kind === 'keyed' && item !== null && typeof item === 'object' && !Array.isArray(item)) {
-          const [key, text] = Object.entries(item)[0] ?? ['', ''];
-          return `${snapshot.fieldLabels?.[field]?.values?.[key] ?? other.fieldLabels?.[field]?.values?.[key] ?? key}: ${String(text)}`;
-        }
-        if (typeof item !== 'string' && typeof item !== 'number') return JSON.stringify(item);
-        if (rule?.kind === 'enum') return snapshot.fieldLabels?.[field]?.values?.[String(item)] ?? other.fieldLabels?.[field]?.values?.[String(item)] ?? String(item);
-        if (rule?.kind === 'reference') return titles.get(String(item)) ?? otherTitles.get(String(item)) ?? String(item);
-        return String(item);
-      };
-      return Array.isArray(value) ? value.map(one).join('、') || 'なし' : one(value);
-    };
   };
   const nameBefore = sideNamer(input.production, input.staging.snapshot);
   const nameAfter = sideNamer(input.staging.snapshot, input.production);
